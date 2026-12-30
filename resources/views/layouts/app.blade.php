@@ -263,7 +263,7 @@
             function stripTrailingZeros(raw) {
                 return String(raw === null || raw === undefined ? '' : raw)
                     .trim()
-                    .replace(/[.,]0+$/, '');
+                    .replace(/[.,]00$/, '');
             }
 
             function formatRupiahDigits(raw) {
