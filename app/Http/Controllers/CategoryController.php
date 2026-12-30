@@ -45,7 +45,7 @@ class CategoryController extends Controller
 
     public function update(Request $request, Category$category): RedirectResponse
     {
-        abort_if($category->user_id !==$request->user()->id, 403);
+        abort_if((int) $category->user_id !== (int) $request->user()->id, 403);
         $request->merge(['name' => trim((string)$request->input('name'))]);
         $userId =$request->user()->id;
 
@@ -72,7 +72,7 @@ class CategoryController extends Controller
 
     public function destroy(Request $request, Category$category): RedirectResponse
     {
-        abort_if($category->user_id !==$request->user()->id, 403);
+        abort_if((int) $category->user_id !== (int) $request->user()->id, 403);
         $txCount =$category->transactions()->count();
         if ($txCount > 0) {
             return redirect()->route('categories.index')->with('error', 'Kategori "'.$category->name.'" tidak dapat dihapus karena masih digunakan oleh '.$txCount.' transaksi.');

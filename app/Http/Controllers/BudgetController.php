@@ -77,7 +77,7 @@ class BudgetController extends Controller
 
     public function destroy(Request $request, Budget $budget): RedirectResponse
     {
-        abort_if($budget->user_id !== $request->user()->id, 403);
+        abort_if((int) $budget->user_id !== (int) $request->user()->id, 403);
         $month = $budget->month;
         $year = $budget->year;
         $budget->delete();

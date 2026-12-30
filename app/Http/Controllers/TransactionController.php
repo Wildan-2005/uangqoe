@@ -16,14 +16,19 @@ class TransactionController extends Controller
     public function index(Request $request, FinanceSummaryService $summaryService): View
     {
         $now = now();
+        $userId = (int) $request->user()->id;
         $type = (string) $request->query('type', 'all');
         $type = in_array($type, ['all', 'pemasukan', 'pengeluaran', 'tabungan'], true) ? $type : 'all';
         $q = trim((string) $request->query('q', ''));
 
-        $summary = $summaryService->getMonthSummary($request->user()->id, (int) $request->query('month', $now->month), (int) $request->query('year', $now->year));
+        $summary = $summaryService->getMonthSummary(
+            $userId,
+            (int) $request->query('month', $now->month),
+            (int) $request->query('year', $now->year)
+        );
 
         $query = Transaction::with('category')
-            ->where('user_id', $request->user()->id)
+            ->where('user_id', $userId)
             ->whereDate('transaction_date', '>=', $summary['start_date'])
             ->whereDate('transaction_date', '<=', $summary['end_date']);
 
@@ -51,13 +56,13 @@ class TransactionController extends Controller
         return view('transactions.form', [
             'transaction' => null,
             'selectedType' => $selectedType,
-            'categoriesPayload' => $this->getCategoriesPayload($request->user()->id),
+            'categoriesPayload' => $this->getCategoriesPayload((int) $request->user()->id),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
-        $userId = $request->user()->id;
+        $userId = (int) $request->user()->id;
         $validated = $this->validateTransaction($request, $userId);
 
         Transaction::create([
@@ -71,23 +76,27 @@ class TransactionController extends Controller
         ]);
 
         $date = Carbon::parse($validated['transaction_date']);
-        return redirect()->route('transactions.index', ['month' => $date->month, 'year' => $date->year])->with('success', 'Transaksi berhasil dicatat.');
+        return redirect()
+            ->route('transactions.index', ['month' => $date->month, 'year' => $date->year])
+            ->with('success', 'Transaksi berhasil dicatat.');
     }
 
     public function edit(Request $request, Transaction $transaction): View
     {
-        abort_if($transaction->user_id !== $request->user()->id, 403);
+        abort_if((int) $transaction->user_id !== (int) $request->user()->id, 403);
+
         return view('transactions.form', [
             'transaction' => $transaction,
             'selectedType' => $transaction->type,
-            'categoriesPayload' => $this->getCategoriesPayload($request->user()->id),
+            'categoriesPayload' => $this->getCategoriesPayload((int) $request->user()->id),
         ]);
     }
 
     public function update(Request $request, Transaction $transaction): RedirectResponse
     {
-        abort_if($transaction->user_id !== $request->user()->id, 403);
-        $validated = $this->validateTransaction($request, $request->user()->id);
+        abort_if((int) $transaction->user_id !== (int) $request->user()->id, 403);
+
+        $validated = $this->validateTransaction($request, (int) $request->user()->id);
 
         $transaction->update([
             'category_id' => $validated['category_id'],
@@ -99,23 +108,42 @@ class TransactionController extends Controller
         ]);
 
         $date = Carbon::parse($validated['transaction_date']);
-        return redirect()->route('transactions.index', ['month' => $date->month, 'year' => $date->year])->with('success', 'Transaksi berhasil diperbarui.');
+        return redirect()
+            ->route('transactions.index', ['month' => $date->month, 'year' => $date->year])
+            ->with('success', 'Transaksi berhasil diperbarui.');
     }
 
     public function destroy(Request $request, Transaction $transaction): RedirectResponse
     {
-        abort_if($transaction->user_id !== $request->user()->id, 403);
+        abort_if((int) $transaction->user_id !== (int) $request->user()->id, 403);
+
         $date = $transaction->transaction_date;
         $transaction->delete();
-        return redirect()->route('transactions.index', ['month' => $date?->month ?? now()->month, 'year' => $date?->year ?? now()->year])->with('success', 'Transaksi berhasil dihapus.');
+
+        return redirect()
+            ->route('transactions.index', [
+                'month' => $date?->month ?? now()->month,
+                'year' => $date?->year ?? now()->year,
+            ])
+            ->with('success', 'Transaksi berhasil dihapus.');
     }
 
     private function validateTransaction(Request $request, int $userId): array
     {
-        $request->merge(['description' => trim((string) $request->input('description', ''))]);
+        $rawAmount = trim((string) $request->input('amount', ''));
+        $cleanAmount = preg_replace('/\D/', '', preg_replace('/[.,]00$/', '', $rawAmount));
+
+        $request->merge([
+            'amount' => $cleanAmount,
+            'description' => trim((string) $request->input('description', '')),
+        ]);
+
         return $request->validate([
             'type' => ['required', 'in:pemasukan,pengeluaran,tabungan'],
-            'category_id' => ['required', Rule::exists('categories', 'id')->where(fn ($q) => $q->where('user_id', $userId)->where('type', $request->input('type')))],
+            'category_id' => [
+                'required',
+                Rule::exists('categories', 'id')->where(fn ($q) => $q->where('user_id', $userId)->where('type', $request->input('type'))),
+            ],
             'saving_direction' => ['required_if:type,tabungan', 'nullable', 'in:setor,tarik'],
             'amount' => ['required', 'numeric', 'min:1', 'max:999999999999.99'],
             'transaction_date' => ['required', 'date'],
@@ -124,13 +152,24 @@ class TransactionController extends Controller
             'category_id.required' => 'Kategori wajib dipilih.',
             'category_id.exists' => 'Kategori tidak cocok dengan jenis transaksi.',
             'saving_direction.required_if' => 'Pilih arah tabungan (Setor atau Tarik).',
+            'amount.required' => 'Nominal wajib diisi.',
+            'amount.numeric' => 'Format nominal tidak valid.',
             'amount.min' => 'Nominal minimal Rp 1.',
         ]);
     }
 
     private function getCategoriesPayload(int $userId): array
     {
-        return Category::where('user_id', $userId)->orderBy('name')->get(['id', 'name', 'type', 'color'])
-            ->map(fn ($c) => ['id' => $c->id, 'name' => $c->name, 'type' => $c->type, 'color' => $c->color])->values()->all();
+        return Category::where('user_id', $userId)
+            ->orderBy('name')
+            ->get(['id', 'name', 'type', 'color'])
+            ->map(fn ($c) => [
+                'id' => (int) $c->id,
+                'name' => $c->name,
+                'type' => $c->type,
+                'color' => $c->color,
+            ])
+            ->values()
+            ->all();
     }
 }
